@@ -1,0 +1,50 @@
+# Freefall #2968 / PR #2969: an unquoted answer that starts with a number is refused
+# 1. The problem, on main (855d3ee)
+(main) $ cat repro.py
+from freefall.commands import parse_line
+for line in ["answer The menu is at the top", "answer 42", "answer 3 emails are unread", 'answer 10 20 "Here"', "answer 10 20"]:
+    p = parse_line(line)
+    print(f"{line:32}", "REFUSED" if type(p).__name__ == "Rejected" else p.args)
+[exit 0]
+(main) $ python repro.py
+answer The menu is at the top    {'text': 'The menu is at the top'}
+answer 42                        REFUSED
+answer 3 emails are unread       REFUSED
+answer 10 20 "Here"              {'x': 10, 'y': 20, 'text': 'Here'}
+answer 10 20                     REFUSED
+[exit 0]
+# 2. The PR's new tests, run against main's code: they fail
+(main) $ python -m pytest -q tests/test_draw.py
+.F......................                                                 [100%]
+E               AssertionError: ('answer 42', Rejected(raw='answer 42', reason='answer needs "text" (answer "...", answer #N "...", answer X Y "...")', index=0))
+E               assert False
+E                +  where False = isinstance(Rejected(raw='answer 42', reason='answer needs "text" (answer "...", answer #N "...", answer X Y "...")', index=0), Command)
+FAILED tests/test_draw.py::test_an_unquoted_answer_may_start_with_a_number - ...
+[9 other lines of output not shown]
+[exit 1]
+(main) $ cargo test -q -p freefall-lines --lib an_unquoted
+thread 'draw::tests::an_unquoted_answer_may_start_with_a_number' (25548) panicked at brain\lines\src\draw.rs:854:17:
+assertion `left == right` failed: answer 42
+  left: (Null, Null)
+ right: (String("answer"), Object {"text": String("42")})
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.03s
+[16 other lines of output not shown]
+[exit 101]
+# 3. The same commands with the fix
+(fix) $ python repro.py
+answer The menu is at the top    {'text': 'The menu is at the top'}
+answer 42                        {'text': '42'}
+answer 3 emails are unread       {'text': '3 emails are unread'}
+answer 10 20 "Here"              {'x': 10, 'y': 20, 'text': 'Here'}
+answer 10 20                     REFUSED
+[exit 0]
+(fix) $ python -m pytest -q tests/test_draw.py tests/test_lines_parity_fixture.py
+.................................                                        [100%]
+[exit 0]
+(fix) $ cargo test -q -p freefall-lines
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.07s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.06s
+[16 other lines of output not shown]
+[exit 0]
+# Done. Places such as `answer 10 20 "Here"` still work, and `answer 10 20` is still refused.
